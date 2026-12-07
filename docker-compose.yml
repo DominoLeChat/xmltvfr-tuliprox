@@ -1,0 +1,13 @@
+# À coller dans Dockhand (nouvelle stack). Le guide est reconstruit en quelques secondes à chaque démarrage,
+# il n'y a donc pas de volume à prévoir.
+services:
+  xmltvfr-tuliprox:
+    image: ghcr.io/dominolechat/xmltvfr-tuliprox:latest
+    container_name: xmltvfr-tuliprox
+    environment:
+      - TZ=Europe/Paris
+      # - XMLTVFR_INTERVAL=12        # heures entre deux mises à jour
+      # - XMLTVFR_CHANNELS=all       # garder toutes les chaînes de xmltvfr.fr au lieu de la liste channels.txt
+    ports:
+      - "8095:8080"
+    restart: unless-stopped

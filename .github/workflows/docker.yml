@@ -1,0 +1,77 @@
+name: Image Docker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # reconstruction chaque lundi pour récupérer les mises à jour de sécurité de l'image Python
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Construction pour le test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: xmltvfr-tuliprox:test
+
+      - name: Test de l'image (téléchargement réel de xmltvfr.fr)
+        run: |
+          docker run -d --name essai -p 8080:8080 xmltvfr-tuliprox:test
+          for i in $(seq 1 60); do
+            if curl -fs http://127.0.0.1:8080/health >/dev/null; then break; fi
+            sleep 5
+          done
+          docker logs essai
+          curl -fs http://127.0.0.1:8080/xmltvfr.xml.gz -o guide.xml.gz
+          python3 - <<'PY'
+          import gzip, xml.etree.ElementTree as ET
+          root = ET.fromstring(gzip.open('guide.xml.gz').read())
+          channels = [c.get('id') for c in root.iter('channel')]
+          programmes = sum(1 for _ in root.iter('programme'))
+          print(len(channels), 'chaînes,', programmes, 'programmes')
+          assert len(channels) > 100 and programmes > 1000
+          assert all(c.startswith('xfr.') for c in channels)
+          PY
+          docker rm -f essai
+
+      - name: Connexion à GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+
+      - name: Publication (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
