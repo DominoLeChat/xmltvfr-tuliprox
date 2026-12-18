@@ -16,6 +16,9 @@ Bibliothèque standard Python uniquement. Réglages par variables d'environnemen
   XMLTVFR_INTERVAL  heures entre deux mises à jour (défaut 12)
   XMLTVFR_PORT      port HTTP (défaut 8080)
   XMLTVFR_DATA      dossier du fichier produit (défaut /data)
+  IPTVORG_SOURCES   listes iptv-org à filtrer, séparées par des virgules ; « off » pour ne pas produire iptvorg.m3u
+  IPTVORG_HOTES     serveurs officiels à accepter en plus de ceux de iptvorg.py, séparés par des virgules
+  IPTVORG_ENTREE    nom de l'entrée Tuliprox dans iptvorg-failover.yml (défaut « iptvorg »)
 """
 import gzip
 import http.server
@@ -28,9 +31,12 @@ import threading
 import time
 import urllib.request
 
+import iptvorg
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOURCES = 'https://xmltvfr.fr/xmltv/xmltv.xml.gz,https://xmltvfr.fr/xmltv/xmltv_fr.xml.gz'
 CHANNEL = re.compile(r'<channel\b[^>]*?\bid="([^"]+)"')
+DISPLAY_NAME = re.compile(r'<display-name\b[^>]*>([^<]+)</display-name>')
 PROGRAMME = re.compile(r'(<programme\b[^>]*?\bchannel=")([^"]+)(")')
 OUTPUT_NAME = 'xmltvfr.xml.gz'
 
@@ -58,8 +64,9 @@ def lines_of(url):
         yield from io.TextIOWrapper(stream, encoding='utf-8')
 
 
-def rewrite(sources, keep, prefix, out, fetch=None):
-    """Écrit le guide filtré et préfixé dans `out` (texte). Renvoie (chaînes, programmes, ids trouvés)."""
+def rewrite(sources, keep, prefix, out, fetch=None, names=None):
+    """Écrit le guide filtré et préfixé dans `out` (texte). Renvoie (chaînes, programmes, ids trouvés).
+    `names`, s'il est donné, reçoit le nom affiché de chaque chaîne gardée."""
     seen = set()
     channels = programmes = 0
     out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv source-info-name="xmltvfr.fr">\n')
@@ -87,6 +94,9 @@ def rewrite(sources, keep, prefix, out, fetch=None):
                 here.add(block_id)
                 text = ''.join(block)
                 if kind == 'channel':
+                    name = DISPLAY_NAME.search(text)
+                    if names is not None and name and block_id not in names:
+                        names[block_id] = name.group(1).strip()
                     text = CHANNEL.sub(lambda m: m.group(0).replace('"%s"' % block_id, '"%s%s"' % (prefix, block_id)), text, count=1)
                     channels += 1
                 else:
@@ -99,13 +109,14 @@ def rewrite(sources, keep, prefix, out, fetch=None):
     return channels, programmes, seen
 
 
-def build(sources, keep, prefix, data_dir):
+def build(sources, keep, prefix, data_dir, names=None):
+    """Construit le guide. Renvoie les ids trouvés (et remplit `names` : id -> nom affiché)."""
     os.makedirs(data_dir, exist_ok=True)
     target = os.path.join(data_dir, OUTPUT_NAME)
     tmp = tempfile.NamedTemporaryFile(dir=data_dir, suffix='.tmp', delete=False)
     try:
         with gzip.open(tmp, 'wt', encoding='utf-8') as out:
-            channels, programmes, seen = rewrite(sources, keep, prefix, out)
+            channels, programmes, seen = rewrite(sources, keep, prefix, out, names=names)
         if channels == 0:
             raise RuntimeError('aucune chaîne trouvée : guide vide ou liste de chaînes incorrecte')
         os.chmod(tmp.name, 0o644)
@@ -116,6 +127,25 @@ def build(sources, keep, prefix, data_dir):
     missing = sorted(keep - seen) if keep is not None else []
     log(f'{channels} chaînes, {programmes} programmes ->', target,
         f'(absentes de xmltvfr : {", ".join(missing)})' if missing else '')
+    return seen
+
+
+def build_iptvorg(sources, ids, names, prefix, data_dir, hotes=iptvorg.HOTES_OFFICIELS, entree='iptvorg',
+                  fetch=None):
+    """Liste iptv-org filtrée (iptvorg.m3u) et lignes des groupes de secours (iptvorg-failover.yml)."""
+    listes = []
+    for url in sources:
+        try:
+            listes.append((fetch or iptvorg.telecharger)(url))
+        except Exception as err:  # une liste absente n'empêche pas les autres
+            log('iptv-org : liste indisponible', url, ':', err)
+    if not listes:
+        raise RuntimeError('aucune liste iptv-org téléchargée')
+    choix = iptvorg.choisir(listes, ids, iptvorg.lire_correspondances(os.path.join(HERE, 'iptvorg.txt')), hotes)
+    total = iptvorg.ecrire(choix, names, prefix, data_dir, entree)
+    log(f'iptv-org : {total} sources officielles pour {len(choix)} chaînes ->', os.path.join(data_dir, iptvorg.NOM_FICHIER),
+        f'({", ".join(choix)})')
+    return choix
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -123,6 +153,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = os.path.join(self.data_dir, OUTPUT_NAME)
+        name = self.path.split('?')[0].lstrip('/')
+        if name in (iptvorg.NOM_FICHIER, iptvorg.NOM_SECOURS):
+            self.send_file(os.path.join(self.data_dir, name),
+                           'audio/x-mpegurl; charset=utf-8' if name.endswith('.m3u') else 'text/plain; charset=utf-8')
+            return
         if self.path in ('/health', '/healthz'):
             ready = os.path.exists(path)
             self.send_response(200 if ready else 503)
@@ -133,12 +168,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.split('?')[0] not in ('/', '/' + OUTPUT_NAME, '/xmltv.xml.gz'):
             self.send_error(404)
             return
+        self.send_file(path, 'application/gzip')
+
+    def send_file(self, path, content_type):
         if not os.path.exists(path):
-            self.send_error(503, 'Guide pas encore prêt')
+            self.send_error(503, 'Pas encore prêt')
             return
         stat = os.stat(path)
         self.send_response(200)
-        self.send_header('Content-Type', 'application/gzip')
+        self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(stat.st_size))
         self.send_header('Last-Modified', self.date_time_string(stat.st_mtime))
         self.end_headers()
@@ -150,6 +188,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         log('HTTP', self.address_string(), fmt % args)
 
 
+def iptvorg_settings():
+    value = os.environ.get('IPTVORG_SOURCES', iptvorg.DEFAULT_SOURCES).strip()
+    sources = [] if value.lower() in ('off', 'non', '0', 'false') else [s.strip() for s in value.split(',') if s.strip()]
+    extra = tuple(h.strip().lower() for h in os.environ.get('IPTVORG_HOTES', '').split(',') if h.strip())
+    return sources, iptvorg.HOTES_OFFICIELS + extra, os.environ.get('IPTVORG_ENTREE', 'iptvorg').strip() or 'iptvorg'
+
+
 def main():
     sources = [s.strip() for s in os.environ.get('XMLTVFR_SOURCES', DEFAULT_SOURCES).split(',') if s.strip()]
     prefix = os.environ.get('XMLTVFR_PREFIX', 'xfr.')
@@ -157,13 +202,21 @@ def main():
     interval = float(os.environ.get('XMLTVFR_INTERVAL', '12')) * 3600
     port = int(os.environ.get('XMLTVFR_PORT', '8080'))
     Handler.data_dir = os.environ.get('XMLTVFR_DATA', '/data')
+    iptv_sources, iptv_hotes, iptv_entree = iptvorg_settings()
 
     def refresh_loop():
+        found, names = set(keep or ()), {}
         while True:
             try:
-                build(sources, keep, prefix, Handler.data_dir)
+                found = build(sources, keep, prefix, Handler.data_dir, names)
             except Exception as err:  # on garde le guide précédent si xmltvfr.fr est indisponible
                 log('échec de la mise à jour, guide précédent conservé :', err)
+            if iptv_sources:
+                try:
+                    build_iptvorg(iptv_sources, keep if keep is not None else found, names, prefix,
+                                  Handler.data_dir, iptv_hotes, iptv_entree)
+                except Exception as err:
+                    log('iptv-org : échec de la mise à jour, liste précédente conservée :', err)
             time.sleep(interval)
 
     threading.Thread(target=refresh_loop, daemon=True).start()
@@ -174,8 +227,13 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'once':
-        build([s.strip() for s in os.environ.get('XMLTVFR_SOURCES', DEFAULT_SOURCES).split(',') if s.strip()],
-              load_channels(os.environ.get('XMLTVFR_CHANNELS', ''), os.path.join(HERE, 'channels.txt')),
-              os.environ.get('XMLTVFR_PREFIX', 'xfr.'), os.environ.get('XMLTVFR_DATA', '/data'))
+        keep = load_channels(os.environ.get('XMLTVFR_CHANNELS', ''), os.path.join(HERE, 'channels.txt'))
+        prefix, data_dir, names = os.environ.get('XMLTVFR_PREFIX', 'xfr.'), os.environ.get('XMLTVFR_DATA', '/data'), {}
+        found = build([s.strip() for s in os.environ.get('XMLTVFR_SOURCES', DEFAULT_SOURCES).split(',') if s.strip()],
+                      keep, prefix, data_dir, names)
+        iptv_sources, iptv_hotes, iptv_entree = iptvorg_settings()
+        if iptv_sources:
+            build_iptvorg(iptv_sources, keep if keep is not None else found, names, prefix, data_dir, iptv_hotes,
+                          iptv_entree)
     else:
         main()

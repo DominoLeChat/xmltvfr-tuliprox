@@ -1,0 +1,16 @@
+# Correspondances iptv-org -> xmltvfr quand les deux projets ne nomment pas la chaîne pareil.
+# identifiant iptv-org (sans « @SD ») = identifiant de channels.txt
+13emeRue.fr = 13eRue.fr
+TFX.fr = NT1.fr
+RMCStory.fr = Numero23.fr
+LEquipe.fr = LEquipe21.fr
+TV5MondeFranceBelgiumSwitzerlandMonaco.fr = TV5Monde.fr
+TVMonaco.mc = TVMonaco.fr
+TouteLHistoire.fr = TouteHistoire.fr
+HistoireTV.fr = Histoire.fr
+ScienceVieTV.fr = ScienceEtVieTV.fr
+ChassePeche.fr = ChasseEtPeche.fr
+DisneyJr.fr = DisneyJunior.fr
+EuronewsFrench.fr = Euronews.fr
+InvestigationDiscovery.fr = DiscoveryInvestigation.fr
+TCMCinema.fr = TCM.fr

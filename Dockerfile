@@ -4,7 +4,7 @@ LABEL org.opencontainers.image.title="xmltvfr-tuliprox" \
       org.opencontainers.image.description="Guide xmltvfr.fr préfixé pour Tuliprox, sans doublons avec le guide du fournisseur"
 
 WORKDIR /app
-COPY xmltvfr_tuliprox.py channels.txt ./
+COPY xmltvfr_tuliprox.py iptvorg.py iptvorg.txt channels.txt ./
 RUN adduser -D -H -u 1000 app && mkdir -p /data && chown app /data
 
 USER app
