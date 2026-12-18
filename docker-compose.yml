@@ -8,6 +8,7 @@ services:
       - TZ=Europe/Paris
       # - XMLTVFR_INTERVAL=12        # heures entre deux mises à jour
       # - XMLTVFR_CHANNELS=all       # garder toutes les chaînes de xmltvfr.fr au lieu de la liste channels.txt
+      # - IPTVORG_SOURCES=off        # ne pas produire la liste iptv-org (iptvorg.m3u)
     ports:
       - "8095:8080"
     restart: unless-stopped

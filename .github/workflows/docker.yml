@@ -49,6 +49,13 @@ jobs:
           assert len(channels) > 100 and programmes > 1000
           assert all(c.startswith('xfr.') for c in channels)
           PY
+          for i in $(seq 1 24); do
+            if curl -fs http://127.0.0.1:8080/iptvorg.m3u -o iptvorg.m3u; then break; fi
+            sleep 5
+          done
+          docker logs essai | tail -3
+          head -c 7 iptvorg.m3u | grep -q '#EXTM3U'
+          echo "iptv-org : $(grep -c '^http' iptvorg.m3u) sources"
           docker rm -f essai
 
       - name: Connexion à GitHub Container Registry
