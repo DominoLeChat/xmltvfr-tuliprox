@@ -62,8 +62,11 @@ particuliers. Les rediffusions de serveurs inconnus, nombreuses dans iptv-org po
 écartées. Deux flux au plus par chaîne, la meilleure résolution d'abord. [`iptvorg.txt`](iptvorg.txt) relie les
 identifiants iptv-org à ceux de xmltvfr quand ils diffèrent (TFX = `NT1.fr`).
 
-Chaque flux porte l'identifiant du guide (`xfr.Arte.fr`) et un nom unique (`Arte (iptv-org)`). Pour s'en servir
-comme secours :
+Chaque flux porte l'identifiant du guide (`xfr.Arte.fr`) et un nom unique (`Arte (iptv-org)`).
+
+Avec [tuliprox-scanner](https://github.com/DominoLeChat/tuliprox-scanner) 1.8.0 ou plus, il suffit de coller
+l'adresse de la liste dans ses **Réglages › Sources gratuites** : il fait les deux étapes ci-dessous tout seul. À la
+main :
 
 1. dans `source.yml`, une entrée M3U, ajoutée aux entrées de la cible :
 
@@ -84,8 +87,8 @@ comme secours :
    - { input: iptvorg, name: "Arte (iptv-org)" }
    ```
 
-[tuliprox-scanner](https://github.com/DominoLeChat/tuliprox-scanner) (1.8.0 et plus) teste ces flux comme ceux du
-fournisseur et ne les met devant que s'ils sont meilleurs ou si ceux du fournisseur tombent.
+Le scanner teste ces flux comme ceux du fournisseur et ne les met devant que s'ils sont meilleurs ou si ceux du
+fournisseur tombent.
 
 ## Variables d'environnement
 
